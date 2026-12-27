@@ -73,11 +73,26 @@ def _parent_name():
     return ""
 
 
+def _hide_current_thread():
+    try:
+        ntdll = ctypes.WinDLL("ntdll")
+        k = _k32()
+        k.GetCurrentThread.restype = wintypes.HANDLE
+        k.GetCurrentThread.argtypes = []
+        ntdll.NtSetInformationThread.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, ctypes.c_ulong]
+        ntdll.NtSetInformationThread.restype = ctypes.c_long
+        ntdll.NtSetInformationThread(k.GetCurrentThread(), 0x11, None, 0)
+    except Exception:
+        pass
+
+
 def _watch_loop(exit_code):
+    _hide_current_thread()
     while True:
         time.sleep(2.5)
         try:
-            if _debugger_details() or _debugger_windows() or _peb_flags() or _bad_processes():
+            if (_debugger_details() or _debugger_windows() or _peb_flags() or _bad_processes()
+                    or _kernel_debugger() or _bad_modules() or _check_resources()):
                 os._exit(exit_code)
         except Exception:
             pass
@@ -91,16 +106,7 @@ def _start_watch(exit_code):
 
 
 def _harden_thread():
-    try:
-        ntdll = ctypes.WinDLL("ntdll")
-        k = _k32()
-        k.GetCurrentThread.restype = wintypes.HANDLE
-        k.GetCurrentThread.argtypes = []
-        ntdll.NtSetInformationThread.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, ctypes.c_ulong]
-        ntdll.NtSetInformationThread.restype = ctypes.c_long
-        ntdll.NtSetInformationThread(k.GetCurrentThread(), 0x11, None, 0)
-    except Exception:
-        pass
+    _hide_current_thread()
 
 
 def _peb_flags():
@@ -148,6 +154,9 @@ class _PE32W(ctypes.Structure):
 _BAD_PROCS = (
     "x64dbg", "x32dbg", "ollydbg", "windbg", "dnspy", "de4dot", "scylla", "pestudio",
     "exeinfope", "reclass", "binaryninja", "ghidra", "ida64", "ida.exe", "ida.exe64",
+    "processhacker", "systeminformer", "pe-bear", "pebear", "cffexplorer", "cff explorer",
+    "lordsnome", "ilspy", "dotpeek", "frida", "frida-server", "frida-helper",
+    "innoextract", "uniextract", "pe-sieve", "pesieve", "hollows_hunter", "yara",
 )
 
 
@@ -180,6 +189,75 @@ def _bad_processes():
                 ok = k.Process32NextW(snap, ctypes.byref(pe))
         finally:
             k.CloseHandle(snap)
+    except Exception:
+        pass
+    return hit
+
+
+class _ME32W(ctypes.Structure):
+    _fields_ = [("dwSize", wintypes.DWORD), ("th32ModuleID", wintypes.DWORD),
+                ("th32ProcessID", wintypes.DWORD), ("GlblcntUsage", wintypes.DWORD),
+                ("ProccntUsage", wintypes.DWORD), ("modBaseAddr", ctypes.c_void_p),
+                ("modBaseSize", wintypes.DWORD), ("hModule", wintypes.HANDLE),
+                ("szModule", wintypes.WCHAR * 256), ("szExePath", wintypes.WCHAR * 260)]
+
+
+_BAD_MODULES = ("frida", "scylla", "x64dbg", "x32dbg", "innoextract")
+
+
+def _bad_modules():
+    hit = []
+    if not _IS_WIN:
+        return hit
+    try:
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+        k.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+        k.Module32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_ME32W)]
+        k.Module32FirstW.restype = wintypes.BOOL
+        k.Module32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_ME32W)]
+        k.Module32NextW.restype = wintypes.BOOL
+        k.CloseHandle.argtypes = [wintypes.HANDLE]
+        snap = k.CreateToolhelp32Snapshot(0x00000018, os.getpid())
+        if not snap or snap == ctypes.c_void_p(-1).value:
+            return hit
+        try:
+            me = _ME32W()
+            me.dwSize = ctypes.sizeof(me)
+            ok = k.Module32FirstW(snap, ctypes.byref(me))
+            while ok:
+                path = (me.szExePath or me.szModule or "").replace("\\", "/")
+                name = os.path.basename(path).lower()
+                for bad in _BAD_MODULES:
+                    if bad in name:
+                        hit.append(name)
+                        break
+                ok = k.Module32NextW(snap, ctypes.byref(me))
+        finally:
+            k.CloseHandle(snap)
+    except Exception:
+        pass
+    return hit
+
+
+class _KD(ctypes.Structure):
+    _fields_ = [("KernelDebuggerEnabled", ctypes.c_ubyte), ("KernelDebuggerNotPresent", ctypes.c_ubyte)]
+
+
+def _kernel_debugger():
+    hit = []
+    if not _IS_WIN:
+        return hit
+    try:
+        ntdll = ctypes.WinDLL("ntdll")
+        ntdll.NtQuerySystemInformation.argtypes = [
+            ctypes.c_ulong, ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong)]
+        ntdll.NtQuerySystemInformation.restype = ctypes.c_long
+        kd = _KD()
+        ret = ctypes.c_ulong(0)
+        st = ntdll.NtQuerySystemInformation(35, ctypes.byref(kd), ctypes.sizeof(kd), ctypes.byref(ret))
+        if st == 0 and kd.KernelDebuggerEnabled and not kd.KernelDebuggerNotPresent:
+            hit.append("KernelDebugger")
     except Exception:
         pass
     return hit
@@ -224,8 +302,10 @@ def _debugger_details():
 
 _BAD_TITLES = (
     "x64dbg", "x32dbg", "ollydbg", "windbg", "dnspy", "de4dot", "ida pro",
-    "ida free", "ghidra", "process hacker", "system informer",
+    "ida free", "ghidra", "process hacker", "processhacker", "system informer",
     "pestudio", "exeinfope", "resource hacker", "scylla", "reclass", "binary ninja",
+    "pe-bear", "pebear", "cff explorer", "cffexplorer", "lordsnome", "ilspy",
+    "dotpeek", "frida", "innoextract", "uniextract", "pe-sieve",
 )
 
 
@@ -308,7 +388,8 @@ def guard(exit_code=1):
     if not _IS_WIN:
         return
     _harden_thread()
-    hits = _debugger_details() + _debugger_windows() + _peb_flags() + _bad_processes()
+    hits = (_debugger_details() + _debugger_windows() + _peb_flags() + _bad_processes()
+            + _kernel_debugger() + _bad_modules())
     par = _parent_name()
     if par:
         for bad in _BAD_PROCS:

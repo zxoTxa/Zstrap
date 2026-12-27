@@ -130,6 +130,9 @@ def fetch_manifest(ver):
 
 
 
+CORE_FILES = ("RobloxPlayerBeta.exe", "RobloxPlayerBeta.dll")
+
+
 def version_dir(ver):
     return os.path.join(VERSIONS_DIR, ver)
 
@@ -137,6 +140,92 @@ def version_dir(ver):
 def is_installed(ver):
     d = version_dir(ver)
     return os.path.isfile(os.path.join(d, "RobloxPlayerBeta.exe")) and os.path.isfile(os.path.join(d, ".zxo_ok"))
+
+
+def _sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _read_ok(vd):
+    try:
+        with open(os.path.join(vd, ".zxo_ok"), "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        if isinstance(data, dict) and isinstance(data.get("core"), dict):
+            return data
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+def _write_ok(vd, core, archive_sig=""):
+    data = {"core": core}
+    if archive_sig:
+        data["roblox_app"] = archive_sig
+    with open(os.path.join(vd, ".zxo_ok"), "w", encoding="utf-8") as fh:
+        json.dump(data, fh)
+
+
+def repair_client(ver, progress=lambda pct, text: None, fetch=True):
+    vd = version_dir(ver)
+    if not os.path.isdir(vd):
+        return []
+    info = _read_ok(vd)
+    core = info.get("core") if info else None
+    sig = info.get("roblox_app", "") if info else ""
+    if core is not None:
+        mismatch = False
+        for fn in CORE_FILES:
+            want = core.get(fn)
+            p = os.path.join(vd, fn)
+            if not want or not os.path.isfile(p) or _sha256_file(p) != want:
+                mismatch = True
+                break
+        if not mismatch:
+            return []
+    zpath = os.path.join(DOWNLOADS_DIR, sig) if sig else ""
+    if not zpath or not os.path.isfile(zpath) or md5_file(zpath) != sig:
+        if not fetch:
+            return []
+        progress(97, "Checking client files...")
+        manifest = fetch_manifest(ver)
+        entry = next((m for m in manifest if m[0] == "RobloxApp.zip"), None)
+        if entry is None:
+            return []
+        sig = entry[1]
+        zpath = download_package(ver, entry)
+    repaired = []
+    baseline = {}
+    with zipfile.ZipFile(zpath) as zf:
+        names = set(zf.namelist())
+        for fn in CORE_FILES:
+            if fn not in names:
+                continue
+            data = zf.read(fn)
+            h = hashlib.sha256(data).hexdigest()
+            baseline[fn] = h
+            dst = os.path.join(vd, fn)
+            cur = None
+            if os.path.isfile(dst):
+                try:
+                    cur = _sha256_file(dst)
+                except OSError:
+                    cur = None
+            if cur != h:
+                _clear_ro(dst)
+                tmp = dst + ".zxo_tmp"
+                with open(tmp, "wb") as out:
+                    out.write(data)
+                os.replace(tmp, dst)
+                repaired.append(fn)
+    if baseline:
+        _write_ok(vd, baseline, sig)
+    if repaired:
+        log("repaired client files: %s" % ", ".join(repaired))
+    return repaired
 
 
 def safe_extract(zf, dest, only=None):
@@ -229,7 +318,13 @@ def install_version(ver, progress=lambda pct, text: None, manifest=None):
         fh.write('<?xml version="1.0" encoding="UTF-8"?>\r\n<Settings>\r\n'
                  '\t<ContentFolder>content</ContentFolder>\r\n'
                  '\t<BaseUrl>http://www.roblox.com</BaseUrl>\r\n</Settings>\r\n')
-    open(os.path.join(tmp, ".zxo_ok"), "w").close()
+    core = {}
+    for fn in CORE_FILES:
+        p = os.path.join(tmp, fn)
+        if os.path.isfile(p):
+            core[fn] = _sha256_file(p)
+    app_pkg = next((m for m in manifest if m[0] == "RobloxApp.zip"), None)
+    _write_ok(tmp, core, app_pkg[1] if app_pkg else "")
     shutil.rmtree(dest, ignore_errors=True)
     os.replace(tmp, dest)
     st = load_state()

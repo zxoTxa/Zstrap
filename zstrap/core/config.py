@@ -151,7 +151,7 @@ DEFAULTS = {
     "overlay_repeat_inject": True,
     "apply_mods": True,
     "close_on_launch": True,
-    "default_launcher": False,
+    "default_launcher": True,
     "prev_handlers": {},
     "installed": "",
     "keep_versions": 1,

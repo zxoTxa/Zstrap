@@ -35,7 +35,7 @@ SolidCompression=yes
 LZMAUseSeparateProcess=yes
 CloseApplications=yes
 RestartApplications=no
-SetupLogging=yes
+SetupLogging=no
 VersionInfoVersion=3.0.0.0
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription=Zstrap Setup
@@ -53,9 +53,26 @@ Source: "..\build_nuitka\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversio
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 
+[Registry]
+Root: HKCU; Subkey: "Software\Classes\roblox"; ValueType: string; ValueName: ""; ValueData: "URL: Roblox Protocol"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\roblox"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\roblox\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\roblox-player"; ValueType: string; ValueName: ""; ValueData: "URL: Roblox Protocol"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\roblox-player"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\roblox-player\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""; Flags: uninsdeletekey
+
 [Icons]
 Name: "{autoprograms}\Zstrap"; Filename: "{app}\{#MyAppExeName}"; Comment: "Zstrap"
 Name: "{autodesktop}\Zstrap"; Filename: "{app}\{#MyAppExeName}"; Comment: "Zstrap"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch Zstrap"; Flags: nowait postinstall skipifsilent shellexec
+
+[Code]
+function IsDebuggerPresent(): BOOL;
+external 'IsDebuggerPresent@kernel32.dll stdcall';
+
+function InitializeSetup(): Boolean;
+begin
+  Result := not IsDebuggerPresent();
+end;

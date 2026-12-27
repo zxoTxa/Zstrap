@@ -22,6 +22,7 @@ from .deploy import (
     init_connectivity,
     install_version,
     is_installed,
+    repair_client,
     version_dir,
 )
 
@@ -230,6 +231,10 @@ def prepare_and_launch(s, ls=None, progress=lambda pct, text: None):
         vd = version_dir(ver)
         nf = nm = 0
         managed_flags = build_flags(s) if s.get("apply_flags", True) else {}
+        try:
+            repair_client(ver, progress, fetch=not offline)
+        except Exception as e:
+            log("client check failed: %s" % e)
 
 
         try:

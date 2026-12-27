@@ -16,7 +16,7 @@ def main():
         sys.exit(0)
 
     from PySide6.QtWidgets import QApplication
-    from .core.config import APP_NAME, log
+    from .core.config import APP_NAME, load_settings, log, save_settings
     from .core.system import LaunchSettings
     from .ui.theme import QSS, app_icon
     from .ui.dialogs import LaunchDialog
@@ -24,6 +24,14 @@ def main():
     import traceback
     try:
         ls = LaunchSettings(sys.argv[1:])
+        s = load_settings()
+        if s.get("default_launcher"):
+            try:
+                from .core.launch import set_default_launcher
+                set_default_launcher(s, True)
+                save_settings(s)
+            except Exception:
+                pass
         app = QApplication(sys.argv)
         app.setApplicationName(APP_NAME)
         app.setApplicationDisplayName(APP_NAME)
@@ -31,9 +39,8 @@ def main():
         app.setStyleSheet(QSS)
         app.setQuitOnLastWindowClosed(False)
         if (ls.uri or ls.version or ls.active("player") or ls.active("nolaunch")) and not ls.active("menu"):
-            dlg = LaunchDialog(_load_settings(), ls)
-            dlg.show()
-            app.exec()
+            dlg = LaunchDialog(s, ls)
+            dlg.exec()
             return
         w = Main()
         w.show()
@@ -41,8 +48,3 @@ def main():
     except Exception:
         log(traceback.format_exc())
         raise
-
-
-def _load_settings():
-    from .core.config import load_settings
-    return load_settings()
