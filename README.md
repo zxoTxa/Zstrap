@@ -20,6 +20,10 @@ Build the installer with Inno Setup 6:
 iscc installer\Zstrap.iss
 ```
 
+## Source
+
+The full source code is public in this repository under the MIT license. Every release ships a `Zstrap-3.0-Source.zip` archive plus GitHub's own Source code (zip) and Source code (tar.gz) downloads.
+
 ## From source
 
 Python 3.10 or newer.
