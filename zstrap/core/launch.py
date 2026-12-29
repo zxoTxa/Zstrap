@@ -230,7 +230,7 @@ def prepare_and_launch(s, ls=None, progress=lambda pct, text: None):
         save_settings(s)
         vd = version_dir(ver)
         nf = nm = 0
-        managed_flags = build_flags(s) if s.get("apply_flags", True) else {}
+        managed_flags = build_flags(s)
         try:
             repair_client(ver, progress, fetch=not offline)
         except Exception as e:

@@ -210,7 +210,7 @@ class Main(QWidget):
         self._refresh_live()
 
         self.overlay = None
-        self._ov_visible = True
+        self._ov_visible = bool(self.s.get("overlay_enabled", True))
         self._ov_pid = 0
         self._ov_injected_pid = 0
         self._ov_no_auto = 0
@@ -381,13 +381,12 @@ class Main(QWidget):
         pid = find_roblox_pid()
         if not pid:
             return
-        flags = build_flags(self.s) if (self.t_flags.isChecked() if hasattr(self, "t_flags") else True) else {}
+        flags = build_flags(self.s)
         if not flags:
             return
         self._ov_no_auto = 0
         start_live_injector(pid, flags, repeat=self.s.get("overlay_repeat_inject", True))
         self._ov_injected_pid = pid
-        self._ov_visible = True
         self.br.finished.emit(True, "Re-injected %d flag(s)." % len(flags))
 
     def _ov_open(self):
@@ -398,6 +397,8 @@ class Main(QWidget):
 
     def _ov_hide(self):
         self._ov_visible = False
+        self.s["overlay_enabled"] = False
+        save_settings(self.s)
         if self.overlay is not None:
             self.overlay.hide()
             self.overlay.hide_mini()
@@ -405,14 +406,19 @@ class Main(QWidget):
             self.t_ov.blockSignals(True)
             self.t_ov.setChecked(False)
             self.t_ov.blockSignals(False)
-        self.status.setText("Overlay hidden. Toggle it again from Behaviour.")
+        self.status.setText("Overlay turned off.")
 
     def _ov_toggle(self, on):
-        self._ov_visible = bool(on)
-        if not on and self.overlay is not None:
-            self.overlay.hide()
-            self.overlay.hide_mini()
-        elif on:
+        on = bool(on)
+        self._ov_visible = on
+        self.s["overlay_enabled"] = on
+        save_settings(self.s)
+        if not on:
+            if self.overlay is not None:
+                self.overlay.hide_mini()
+                self.overlay.hide()
+            self.status.setText("Overlay turned off.")
+        else:
             self._overlay_tick()
 
     def _save_all(self):
@@ -466,7 +472,7 @@ class Main(QWidget):
         if (self.s.get("overlay_auto_inject", True) and pid != self._ov_injected_pid
                 and pid != self._ov_no_auto
                 and not originals_count(pid) and stage in ("idle", "ended", "reverted", "timeout")):
-            flags = build_flags(self.s) if (self.t_flags.isChecked() if hasattr(self, "t_flags") else True) else {}
+            flags = build_flags(self.s)
             if flags:
                 start_live_injector(pid, flags, repeat=self.s.get("overlay_repeat_inject", True))
                 self._ov_injected_pid = pid
@@ -484,7 +490,9 @@ class Main(QWidget):
         else:
             ov.set_state("Roblox detected - not injected", False)
         if not self._ov_visible:
-            if ov._minimized:
+            if ov.isVisible():
+                ov.hide()
+            if ov._minimized or (ov._mini is not None and ov._mini.isVisible()):
                 ov.hide_mini()
             return
         if ov._minimized:
@@ -845,33 +853,27 @@ class Main(QWidget):
             "Behaviour",
             "How Zstrap starts Roblox.",
             eyebrow="06 / BEHAVIOUR"))
-        self.t_flags = Toggle()
-        self.t_flags.setChecked(self.s["apply_flags"])
-        c1 = card("Manage FastFlags", "Flags are injected straight into the running client's offsets by the live injector - no ClientAppSettings.json, no extra apply step.", self.t_flags, number=1)
         self.t_live = Toggle()
         self.t_live.setChecked(self.s.get("live_inject", True))
         c2 = card("Live inject FastFlags into Roblox offsets",
                   "Writes your flags straight into the running client's flag table. Only runs on the exact build the offsets were dumped from, and only into pages that are already writable - a mismatch stays JSON-only instead of crashing the client.",
-                  self.t_live, number=2)
+                  self.t_live, number=1)
         self.t_ov = Toggle()
-        self.t_ov.setChecked(True)
+        self.t_ov.setChecked(bool(self.s.get("overlay_enabled", True)))
         self.t_ov.toggled.connect(self._ov_toggle)
         c3 = card("Show overlay over Roblox",
                   "A small bar appears on top of the game while Roblox is detected, with Inject and Uninject buttons and the gear menu.",
-                  self.t_ov, number=3)
+                  self.t_ov, number=2)
         self.t_spoof = Toggle()
         self.t_spoof.setChecked(self.s.get("overlay_spoof", False))
         self.t_spoof.toggled.connect(self._ov_set_spoof)
         c4 = card("Overlay spoof mode",
                   "Hides the overlay from screen shares, recordings and screenshots (WDA_EXCLUDEFROMCAPTURE). You still see it on your own screen. Also in the gear menu.",
-                  self.t_spoof, number=4)
-        self.t_close = Toggle()
-        self.t_close.setChecked(self.s["close_on_launch"])
-        c5 = card("Close menu after launching", "", self.t_close, number=5)
+                  self.t_spoof, number=3)
         self.t_def = Toggle()
         self.t_def.setChecked(self.s["default_launcher"])
-        c6 = card("Use Zstrap as the Roblox launcher", "Links from roblox.com open through Zstrap (this user only, no admin needed). Turn off to restore the previous handler.", self.t_def, number=6)
-        cards = [c1, c2, c3, c4, c5, c6]
+        c6 = card("Use Zstrap as the Roblox launcher", "Links from roblox.com open through Zstrap (this user only, no admin needed). Turn off to restore the previous handler.", self.t_def, number=4)
+        cards = [c2, c3, c4, c6]
         lay.addWidget(self._card_grid(cards))
         lay.addStretch(1)
         self._stagger(w, cards)
@@ -1227,8 +1229,6 @@ class Main(QWidget):
         if hasattr(self, "tbl"):
             self.s["flags"] = self._table_flags()
         save_settings(self.s)
-        if hasattr(self, "t_flags") and not self.t_flags.isChecked():
-            return
         flags = build_flags(self.s)
         pid = find_roblox_pid()
         if pid and flags:
@@ -1236,7 +1236,6 @@ class Main(QWidget):
             self._ov_no_auto = 0
             self._ov_injected_pid = pid
             self.status.setText("Flags saved - injecting %d flag(s) into Roblox..." % len(flags))
-            self._ov_visible = True
         elif flags:
             self.status.setText("Flags saved - will inject when Roblox launches.")
 
@@ -1357,9 +1356,7 @@ class Main(QWidget):
         s["msaa"] = ["default", "1", "2", "4"][self.c_msaa.currentIndex()]
         s["disable_dpi_scale"] = self.t_dpi.isChecked()
         s["emoji"] = self.emoji_keys[self.c_emoji.currentIndex()]
-        s["apply_flags"] = self.t_flags.isChecked()
         s["apply_mods"] = self.t_mods.isChecked()
-        s["close_on_launch"] = self.t_close.isChecked()
         s["enable_activity"] = self.t_act.isChecked()
         s["discord_rpc"] = self.t_rpc.isChecked()
         s["discord_client_id"] = re.sub(r"\D", "", self.e_cid.text())
@@ -1441,7 +1438,6 @@ class Main(QWidget):
         if ok and getattr(self, "_pending_hide", False):
             self._pending_hide = False
             self._launched_hidden = True
-            self._ov_visible = True
             self.hide()
             self._overlay_tick()
         if not ok:
@@ -1500,8 +1496,7 @@ class Main(QWidget):
             return
         save_settings(self.s)
         dlg = LaunchDialog(self.s, None)
-        if dlg.exec() == QDialog.Accepted and self.s["close_on_launch"]:
+        if dlg.exec() == QDialog.Accepted:
             self._launched_hidden = True
-            self._ov_visible = True
             self.hide()
             self._overlay_tick()
